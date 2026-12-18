@@ -28,7 +28,8 @@ export const MONEY_CATS = {
   transfer: ["생활비", "용돈", "데이트 통장", "저축", "기타"],
   expense: ["식비", "카페·간식", "장보기", "주거·관리비", "교통·차량", "통신", "데이트", "생필품", "쇼핑", "병원·약", "경조사", "공구·작업", "자기계발", "기타"]
 };
-export const ACCT_TYPES = { bank: "통장", card: "카드", cash: "현금", save: "저축" };
+export const ACCT_TYPES = { bank: "통장", card: "카드", cash: "현금", save: "저축", home: "집", loan: "대출" };   // 🏡 집 = 집에 넣은 돈(매매대금·부대비용·인테리어 등, 저축으로 안 셈 — 묶음 이름은 env.typeNames로 바꿈, 냐냐 "Mi Casa", 2026-12-04) · 🧾 대출 = 갚을 돈 (카드처럼 -로 잡힘, 결제일 없음 · 자산 탭 맨 아래, 2026-12-02 냐냐: 집 대출. 마이너스 통장은 그대로 통장)
+const OWE = (t) => t === "card" || t === "loan";   // 갚을 돈으로 적는 종류 (고치기 창에 + 금액으로)
 export const KIND_LABEL = { income: "수입", expense: "지출", transfer: "보낸 돈", move: "이체" };
 // 💱 화폐: 기본 원 (cur 없음). settings.currencies에 더한 화폐(달러·엔…)도 고를 수 있고, 원이 아닌 기록은 합계·잔액에서 빼고 금액만 그 화폐로 보여 줌
 export const isWon = (x) => !x || !x.cur || x.cur === "원";
@@ -430,7 +431,7 @@ export function balances(upTo) {
 }
 export const acctName = (id) => !id ? "자산 미지정" : S.accounts.has(id) ? S.accounts.get(id).name : "지운 자산";
 export const sortedAccts = () => rows(S.accounts).filter((a) => !a.hidden).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));   // 🙈 숨긴 자산은 목록·합계·고르는 칸에서 빼기 (냐냐 쪽에서 더함, 기록은 그대로)
-export const ACCT_ICON = { bank: "🏦", card: "💳", cash: "💵", save: "🐷" };
+export const ACCT_ICON = { bank: "🏦", card: "💳", cash: "💵", save: "🐷", home: "🏡", loan: "🧾" };
 
 // 관리자(여자친구) 기기에선 지출·자산은 안 보이게 (예산 금액 · 수입 · 보낸 돈만). 화면에서만 숨김
 export function moneyAdminView() { return isAdminDevice(); }
@@ -536,7 +537,8 @@ export function renderMoney() {
 // ---------- 🏦 자산 탭: 왼쪽 목록(현금·통장·카드·저축 묶음, 합계, 접기) + 오른쪽 자세히 ----------
 // 자세히 = 그 달 입금·출금·합계·누적잔액 + 내역(줄마다 그때 잔액). 접은 묶음은 이 기기에 기억 (ukjin-as-fold)
 // 좁은 화면(≤1100px)은 목록만 → 자산을 누르면 자세히(ui.asOpen), [‹ 목록]으로 돌아감
-const AS_GROUPS = [["cash", "현금"], ["bank", "통장"], ["card", "카드"], ["save", "저축"]];
+const AS_GROUPS = [["cash", "현금"], ["bank", "통장"], ["card", "카드"], ["save", "저축"], ["home", "집"], ["loan", "대출"]];
+const grpName = (t, label) => (E.typeNames && E.typeNames[t]) || label;   // 묶음 이름 (보드마다 바꿀 수 있게)
 function lsGet(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 무시 */ } }
 function asFold() { try { return JSON.parse(lsGet(lsKey("as-fold")) || "{}") || {}; } catch (e) { return {}; } }
@@ -575,7 +577,7 @@ function renderAssets(all, bal) {
     const dues = card ? list.map((a) => cardDue(a, owedOf(a)) || { due: owedOf(a), open: 0, none: true }) : [];
     const two = (l1, v1, l2, v2) => `<span class="as-cp"><span><small>${l1}</small><b class="won minus">${v1}</b></span><span><small>${l2}</small><b class="won minus">${v2}</b></span></span>`;
     return `<div class="as-group t-${t}"><button type="button" class="as-gh" data-act="asFold" data-k="${t}" aria-expanded="${!shut}">` +
-      `<span>${ACCT_ICON[t]} ${label}<small>${list.length}</small><i class="as-chev" aria-hidden="true"></i></span>` +
+      `<span>${ACCT_ICON[t]} ${grpName(t, label)}<small>${list.length}</small><i class="as-chev" aria-hidden="true"></i></span>` +
       (card ? two("결제예정", won(dues.reduce((s2, d) => s2 + d.due, 0)), "미결제", won(dues.reduce((s2, d) => s2 + d.open, 0))) : `<b class="won${sg(sum)}">${won(sum)}</b>`) + "</button>" +
       (shut ? "" : list.map((a, i) => { const v = bal[a.id] || 0, d = dues[i];
         return `<button type="button" class="as-row${a.id === sel ? " on" : ""}" data-act="asSel" data-id="${esc(a.id)}" aria-pressed="${a.id === sel}"><span class="as-name">${esc(a.name)}${a.number ? `<small class="as-num">${esc(a.number)}</small>` : ""}</span>` +   // 냐냐: 계좌번호 (accounts.number)
@@ -722,13 +724,21 @@ function renderTx(m, r) {
   if (E.txFilter) E.txFilter.bar(items);
   [...txSel].forEach((id) => { if (!items.some((x) => x.id === id)) txSel.delete(id); });
   $("txSel").hidden = !txSel.size;
-  $("txSel").innerHTML = txSel.size ? `<span><b>${txSel.size}개</b> 골랐어요</span><button class="btn small danger-txt ghost" type="button" data-act="txDel">선택 삭제</button><button class="btn small ghost" type="button" data-act="txSelNone">고르기 취소</button>` : "";
+  $("txSel").innerHTML = txSel.size ? `<span><b>${txSel.size}개</b> 골랐어요${selSumHtml(items)}</span><button class="btn small danger-txt ghost" type="button" data-act="txDel">선택 삭제</button><button class="btn small ghost" type="button" data-act="txSelNone">고르기 취소</button>` : "";
   const all = items.length && items.every((x) => txSel.has(x.id));
   $("txList").innerHTML = !S.loaded ? '<p class="muted small">불러오는 중…</p>'
     : !items.length && items0.length ? '<p class="muted small" style="margin:8px 0">조건에 맞는 기록이 없어요. 위에서 조건을 풀어 보세요.</p>'
     : !items.length ? `<p class="muted small" style="margin:8px 0">${lab} ${f === "all" ? "" : TX_KINDS.find(([k]) => k === f)[1] + " "}기록이 없어요. 오른쪽 아래 ＋로 기록해요.</p>`
     : `<div class="tx-row tx-th"><label class="tx-ck"><input type="checkbox" data-txall ${all ? "checked" : ""} aria-label="모두 고르기"></label>${E.txFilter ? E.txFilter.head() : '<span>날짜</span><span>자산</span><span>분류</span><span>소분류</span><span class="tx-amt">금액</span><span>내용</span><span>메모</span>'}</div>` +
       items.map((x) => txRow(x, true)).join("");
+}
+// ☐ 고른 줄 합계 (2026-12-18 냐냐 요청): 줄에 보이는 금액 그대로 더함 (💑 내 몫 보기와 상관없이), 한 종류면 '합계', 섞이면 지출·수입·이체 따로, 외화는 빼고 건수만
+function selSumHtml(items) {
+  const s = { expense: [0, 0], income: [0, 0], move: [0, 0] }; let fx = 0;
+  items.forEach((x) => { if (!txSel.has(x.id)) return; if (!isWon(x)) { fx++; return; } const k = x.kind === "income" || x.kind === "move" ? x.kind : "expense"; s[k][0]++; s[k][1] += Number(x.amount) || 0; });
+  const ks = Object.keys(s).filter((k) => s[k][0]);
+  const parts = ks.length === 1 ? [`합계 <b class="mono">${wonN(s[ks[0]][1])}</b>`] : ks.map((k) => `${{ expense: "지출", income: "수입", move: "이체" }[k]} <b class="mono">${wonN(s[k][1])}</b>`);
+  return (parts.length ? " · " + parts.join(" · ") : "") + (fx ? ` <span class="muted">(외화 ${fx}건 빼고)</span>` : "");
 }
 // 내역 한 줄 (ck = ☐ 고르기 칸 같이) — 지출 탭 · 통계 탭이 같이 씀
 export function txRow(x, ck, o = {}) {   // o.d = 이 자산 쪽에서 본 +/− (자산 화면), o.bal = 금액 밑 그때 잔액
@@ -1026,7 +1036,7 @@ export function acctOptsHtml(list, cur, keepRecv) {
   if (E.recv && !keepRecv) list = list.filter((a) => a.id === cur || !E.recv.zero(a.id));   // 🤲 받을 돈 0원은 고르는 칸에서도 숨김
   return AS_GROUPS.map(([t, label]) => {
     const g = list.filter((a) => (ACCT_TYPES[a.type] ? a.type : "bank") === t); if (!g.length) return "";
-    return `<optgroup label="${label}">${g.map((a) => `<option value="${esc(a.id)}"${a.id === cur ? " selected" : ""}>${esc(acctLabel(a))}</option>`).join("")}</optgroup>`;
+    return `<optgroup label="${esc(grpName(t, label))}">${g.map((a) => `<option value="${esc(a.id)}"${a.id === cur ? " selected" : ""}>${esc(acctLabel(a))}</option>`).join("")}</optgroup>`;
   }).join("");
 }
 // 돈 기록 폼: 종류에 맞게 자산·분류 칸 바꾸기
@@ -1169,7 +1179,8 @@ export function openAcct(id) {
   ac.id = id || null; ac.type = (a && a.type) || "bank";
   $("acTitle").textContent = a ? "자산 고치기" : "자산 추가";
   $("acName").value = a ? a.name : "";
-  $("acInit").value = a ? commaNum((ac.type === "card" ? -(Number(a.initial) || 0) : Number(a.initial) || 0) || "", true) : "";
+  $("acInit").value = a ? commaNum((OWE(ac.type) ? -(Number(a.initial) || 0) : Number(a.initial) || 0) || "", true) : "";
+  if ($("acMemo")) $("acMemo").value = (a && a.memo) || "";   // 📝 메모 칸 (2026-12-18 냐냐, 화면에 #acMemo가 있는 보드만 — 자산 관리 칸과 같은 accounts.memo)
   const del = $("acDel"); del.hidden = !a; del.classList.remove("armed"); del.textContent = "이 자산 삭제"; delete del.dataset.armed;
   // 💳 카드 결제일·빠지는 통장·이용기간 (기본 전월 1일 ~ 전월 말일, 31 = 말일)
   const p = (a && a.pay) || {}, days = (max, last) => Array.from({ length: max }, (_, i) => i + 1).map((n) => `<option value="${n}">${n === 31 && last ? "말일" : n + "일"}</option>`).join("");
@@ -1183,8 +1194,9 @@ export function openAcct(id) {
 export function renderAcctForm() {
   document.querySelectorAll("#acTypeSeg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.k === ac.type)));
   const card = ac.type === "card";
-  $("acInitLabel").textContent = card ? "지금 남아 있는 카드값 (원)" : "지금 잔액 (원)";
-  $("acHint").textContent = card ? "카드로 쓴 지출만큼 카드값이 늘고, 통장 → 카드 '이체'로 갚으면 줄어요." : "앞으로 이 자산으로 들어오고 나간 기록이 잔액에 반영돼요.";
+  const loan = ac.type === "loan";
+  $("acInitLabel").textContent = card ? "지금 남아 있는 카드값 (원)" : loan ? "지금 남은 대출금 (원)" : "지금 잔액 (원)";
+  $("acHint").textContent = card ? "카드로 쓴 지출만큼 카드값이 늘고, 통장 → 카드 '이체'로 갚으면 줄어요." : loan ? "대출 → 통장 '이체'로 받으면 늘고, 통장 → 대출 '이체'로 원금을 갚으면 줄어요. 이자는 지출로 적어요." : "앞으로 이 자산으로 들어오고 나간 기록이 잔액에 반영돼요.";
   $("acPay").hidden = !card;
 }
 
@@ -1409,7 +1421,8 @@ export function initMoney() {
     if (!ready()) return;
     const name = $("acName").value.trim(); if (!name) { toast("이름을 적어 주세요."); return; }
     const v = amtVal($("acInit"));
-    const doc = { name, type: ac.type, initial: ac.type === "card" ? -Math.abs(v) : v };
+    const doc = { name, type: ac.type, initial: OWE(ac.type) ? -Math.abs(v) : v };
+    if ($("acMemo")) { const memo = $("acMemo").value.trim(); if (ac.id) doc.memo = memo || null; else if (memo) doc.memo = memo; }
     if (ac.type === "card") {   // 결제일을 정하면 그날부터 자동 이체 (정한 날 전 결제일은 건드리지 않음 — since)
       const day = parseInt($("acPayDay").value, 10) || 0, from = $("acPayFrom").value, old = (ac.id && (S.accounts.get(ac.id) || {}).pay) || {};
       if (day && !from) { toast("카드값이 빠지는 통장을 골라 주세요."); return; }
